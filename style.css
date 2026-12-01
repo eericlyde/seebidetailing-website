@@ -431,6 +431,19 @@ padding:32px;
 transition:.3s;
 }
 
+.package-card{
+display:flex;
+flex-direction:column;
+}
+
+.package-card small{
+align-self:flex-start;
+}
+
+.package-card > p{
+flex-grow:1;
+}
+
 .price-card::before{
 content:"";
 position:absolute;
