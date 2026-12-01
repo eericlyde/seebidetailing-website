@@ -112,6 +112,8 @@ if (bookingForm) {
         document.querySelector('#booking-status');
 
 
+    const packageDurations = new Map([['seebi-light', '1 päev'], ['seebi-special', '3 päeva']]);
+    let requestedPackage;
     let services = [];
     let selectedTime = '';
     let availabilityRequestId = 0;
@@ -382,7 +384,7 @@ if (bookingForm) {
                 <span class="booking-service-meta">
 
                     <span>
-                        ${durationLabel(
+                        ${packageDurations.get(service.slug) || durationLabel(
                             service.duration_minutes
                         )}
                     </span>
@@ -522,6 +524,8 @@ if (bookingForm) {
             );
 
 
+        const selectedDuration = packageDurations.get(selected[0]?.slug) || durationLabel(totalDuration);
+
         syncTransport(totalPrice);
 
         countEl.textContent =
@@ -530,7 +534,7 @@ if (bookingForm) {
 
         durationEl.textContent =
             selected.length
-                ? durationLabel(totalDuration)
+                ? selectedDuration
                 : '—';
 
 
@@ -557,7 +561,7 @@ if (bookingForm) {
 
                 `${money(totalPrice)} • ` +
 
-                `${durationLabel(totalDuration)}`;
+                `${selectedDuration}`;
 
         }
 
@@ -588,6 +592,7 @@ if (bookingForm) {
     ========================= */
 
     const resetTime = () => {
+        availabilityRequestId++;
 
         selectedTime = '';
 
@@ -612,6 +617,15 @@ if (bookingForm) {
     const handleSelectionChange =
         async event => {
 
+
+        const changed = event?.target;
+        if (changed?.checked && changed.matches('.booking-service input')) {
+            for (const input of bookingForm.querySelectorAll('.booking-service input:checked')) {
+                if (input !== changed && (packageDurations.has(changed.value) || packageDurations.has(input.value))) {
+                    input.checked = false;
+                }
+            }
+        }
 
         if (
             event?.target?.value ===
@@ -1422,5 +1436,20 @@ if (bookingForm) {
     };
 
 
-    initBooking();
+    const selectPackage = slug => {
+        const input = bookingForm.querySelector(`.booking-service input[value="${slug}"]`);
+        if (input) {
+            input.checked = true;
+            input.dispatchEvent(new Event('change'));
+        }
+    };
+    document.querySelectorAll('[data-book-package]').forEach(link => {
+        link.addEventListener('click', () => {
+            requestedPackage = link.dataset.bookPackage;
+            selectPackage(requestedPackage);
+        });
+    });
+    initBooking().then(() => {
+        if (requestedPackage) selectPackage(requestedPackage);
+    });
 }
