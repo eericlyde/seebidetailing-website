@@ -117,6 +117,25 @@ if (bookingForm) {
     let services = [];
     let selectedTime = '';
     let availabilityRequestId = 0;
+    let discountQuote = null;
+    let discountPending = false;
+    let bookingPending = false;
+    const discountBox = document.createElement('div');
+    discountBox.style.margin = '16px 0';
+    discountBox.innerHTML = `
+        <label class="booking-field"><span>Sooduskood (valikuline)</span>
+            <input id="booking-discount-code" type="text" maxlength="40" autocomplete="off" placeholder="Sisesta sooduskood" style="text-transform:uppercase">
+        </label>
+        <button type="button" class="btn" id="booking-discount-apply" style="margin-top:8px">Rakenda sooduskood</button>
+        <p id="booking-discount-status" class="booking-hint" role="status" aria-live="polite"></p>`;
+    totalEl.closest('.booking-summary').before(discountBox);
+    const discountInput = discountBox.querySelector('#booking-discount-code');
+    const discountButton = discountBox.querySelector('#booking-discount-apply');
+    const discountStatus = discountBox.querySelector('#booking-discount-status');
+    const enteredDiscount = () => discountInput.value.trim().toUpperCase();
+    const discountKey = () => JSON.stringify([currentVehicleType(), selectedSlugs().sort()]);
+    const validDiscount = () => discountQuote && discountQuote.code === enteredDiscount() && discountQuote.key === discountKey();
+    const discountReady = () => !discountPending && (!enteredDiscount() || validDiscount());
 
 
     /* =========================
@@ -124,7 +143,7 @@ if (bookingForm) {
     ========================= */
 
     const money = value =>
-        `${Number(value).toFixed(0)} €`;
+        `${Number(value).toLocaleString('et-EE', {minimumFractionDigits: 0, maximumFractionDigits: 2})} €`;
 
 
     const durationLabel = minutes => {
@@ -526,7 +545,13 @@ if (bookingForm) {
 
         const selectedDuration = packageDurations.get(selected[0]?.slug) || durationLabel(totalDuration);
 
+        if (discountQuote && !validDiscount()) {
+            discountQuote = null;
+            discountStatus.textContent = enteredDiscount() ? 'Valik muutus. Rakenda sooduskood uuesti.' : '';
+        }
+        const finalPrice = validDiscount() ? discountQuote.totalPrice : totalPrice;
         syncTransport(totalPrice);
+        discountButton.disabled = discountPending || bookingPending || !selected.length || !enteredDiscount();
 
         countEl.textContent =
             String(selected.length);
@@ -540,7 +565,7 @@ if (bookingForm) {
 
         totalEl.textContent =
             selected.length
-                ? money(totalPrice)
+                ? money(finalPrice)
                 : '—';
 
 
@@ -559,7 +584,7 @@ if (bookingForm) {
 
                 `kell ${selectedTime} • ` +
 
-                `${money(totalPrice)} • ` +
+                `${money(finalPrice)} • ` +
 
                 `${selectedDuration}`;
 
@@ -582,7 +607,9 @@ if (bookingForm) {
         submitEl.disabled = !(
             selected.length &&
             dateEl.value &&
-            selectedTime
+            selectedTime &&
+            discountReady() &&
+            !bookingPending
         );
     };
 
@@ -591,6 +618,36 @@ if (bookingForm) {
        RESET TIME
     ========================= */
 
+    discountInput.addEventListener('input', () => {
+        discountQuote = null;
+        discountStatus.textContent = enteredDiscount() ? 'Rakenda sooduskood hinna kontrollimiseks.' : '';
+        updateSummary();
+    });
+    discountInput.addEventListener('keydown', event => {
+        if (event.key === 'Enter') { event.preventDefault(); if (!discountButton.disabled) discountButton.click(); }
+    });
+    discountButton.addEventListener('click', async () => {
+        const code = enteredDiscount();
+        const key = discountKey();
+        if (!code || !selectedSlugs().length || discountPending || bookingPending) return;
+        discountQuote = null;
+        discountPending = true;
+        discountStatus.textContent = 'Kontrollin sooduskoodi…';
+        updateSummary();
+        try {
+            const result = await api({action: 'discount', discountCode: code, vehicleType: currentVehicleType(), serviceSlugs: selectedSlugs()});
+            if (code !== enteredDiscount() || key !== discountKey()) return;
+            if (result.code !== code || !Number.isFinite(result.totalPrice) || !Number.isFinite(result.discountAmount)) throw new Error('Sooduskoodi kontroll ebaõnnestus.');
+            discountQuote = {...result, key};
+            discountStatus.textContent = 'Soodustus −' + money(result.discountAmount) + '. Lõpphind ' + money(result.totalPrice) + '.';
+        } catch (error) {
+            if (code === enteredDiscount() && key === discountKey()) discountStatus.textContent = error.message + ' Eemalda kood või proovi uuesti.';
+        } finally {
+            discountPending = false;
+            if (code !== enteredDiscount() || key !== discountKey()) discountStatus.textContent = enteredDiscount() ? 'Rakenda sooduskood uuesti.' : '';
+            updateSummary();
+        }
+    });
     const resetTime = () => {
         availabilityRequestId++;
 
@@ -1054,7 +1111,11 @@ if (bookingForm) {
 
 
             event.preventDefault();
-
+            if (bookingPending) return;
+            if (!discountReady()) {
+                setStatus('Rakenda sooduskood või eemalda see.', 'error');
+                return;
+            }
 
             if (!selectedSlugs().length) {
 
@@ -1159,6 +1220,9 @@ if (bookingForm) {
                 return;
             }
 
+            bookingPending = true;
+            discountInput.disabled = true;
+            discountButton.disabled = true;
             submitEl.disabled =
                 true;
 
@@ -1199,6 +1263,9 @@ if (bookingForm) {
                         serviceSlugs:
                             selectedSlugs(),
 
+
+                        discountCode: validDiscount() ? discountQuote.code : null,
+                        discountAmount: validDiscount() ? discountQuote.discountAmount : 0,
 
                         website:
                             document
@@ -1313,6 +1380,9 @@ if (bookingForm) {
                     pickupAddress.value = '';
                     returnAddress.value = '';
                 }
+                discountInput.value = '';
+                discountQuote = null;
+                discountStatus.textContent = '';
                 dateEl.value = '';
 
                 selectedTime = '';
@@ -1345,6 +1415,7 @@ if (bookingForm) {
                     error.status === 409
                 ) {
 
+                    if (enteredDiscount()) { discountQuote = null; discountStatus.textContent = 'Kontrolli sooduskoodi uuesti.'; }
                     await loadAvailability();
                 }
 
@@ -1353,6 +1424,8 @@ if (bookingForm) {
             finally {
 
 
+                bookingPending = false;
+                discountInput.disabled = false;
                 submitEl.textContent =
                     'Kinnita broneering';
 
