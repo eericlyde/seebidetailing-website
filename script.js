@@ -1451,6 +1451,18 @@ if (bookingForm) {
        INITIAL LOAD
     ========================= */
 
+    // Only the read-only catalogue may retry. A booking is never resubmitted.
+    async function loadCatalogue() {
+        const request = () => api({ action: 'services' }, window.AbortSignal?.timeout?.(15000));
+        try {
+            return await request();
+        } catch (error) {
+            if (error.status && error.status < 500) throw error;
+            await new Promise(resolve => setTimeout(resolve, 600));
+            return request();
+        }
+    }
+
     /* A missing description must not block prices, time selection or booking. */
     async function initBooking() {
         configureDateLimits();
@@ -1461,7 +1473,7 @@ if (bookingForm) {
         }
         try {
             const [result, descriptions] = await Promise.all([
-                api({ action: 'services' }, window.AbortSignal?.timeout?.(15000)),
+                loadCatalogue(),
                 loadDescriptions(window.AbortSignal?.timeout?.(6000)).catch(() => new Map())
             ]);
             if (!Array.isArray(result.services) || !result.services.length) throw new Error();
