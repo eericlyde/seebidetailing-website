@@ -7,14 +7,16 @@ if (menuToggle && navLinks) {
         menuToggle.classList.toggle('active');
         document.body.classList.toggle('menu-open', isOpen);
         menuToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+        menuToggle.setAttribute('aria-label', isOpen ? 'Sulge menüü' : 'Ava menüü');
     });
 
-    document.querySelectorAll('.nav-links a').forEach(link => {
+    document.querySelectorAll('.nav-links a, .header-book, .logo').forEach(link => {
         link.addEventListener('click', () => {
             navLinks.classList.remove('active');
             menuToggle.classList.remove('active');
             document.body.classList.remove('menu-open');
             menuToggle.setAttribute('aria-expanded', 'false');
+            menuToggle.setAttribute('aria-label', 'Ava menüü');
         });
     });
 }
@@ -55,10 +57,12 @@ const revealObserver = new IntersectionObserver(entries => {
         }
     });
 }, {
-    threshold: 0.12
+    threshold: 0,
+    rootMargin: '100px 0px'
 });
 
 revealItems.forEach(item => {
+    item.classList.add('will-reveal');
     revealObserver.observe(item);
 });
 
@@ -112,8 +116,6 @@ if (bookingForm) {
         document.querySelector('#booking-status');
 
 
-    const packageDurations = new Map([['seebi-light', '1 päev'], ['seebi-special', '3 päeva']]);
-    let requestedPackage;
     let services = [];
     let selectedTime = '';
     let availabilityRequestId = 0;
@@ -121,7 +123,7 @@ if (bookingForm) {
     let discountPending = false;
     let bookingPending = false;
     const discountBox = document.createElement('div');
-    discountBox.style.margin = '16px 0';
+    discountBox.className = 'booking-discount';
     discountBox.innerHTML = `
         <label class="booking-field"><span>Sooduskood (valikuline)</span>
             <input id="booking-discount-code" type="text" maxlength="40" autocomplete="off" placeholder="Sisesta sooduskood" style="text-transform:uppercase">
@@ -192,7 +194,7 @@ if (bookingForm) {
     };
 
 
-    const servicePrice = service => {
+    const servicePrice = (service, vehicle = currentVehicleType()) => {
 
         if (
             service.fixed_price !== null &&
@@ -201,7 +203,7 @@ if (bookingForm) {
             return Number(service.fixed_price);
         }
 
-        return currentVehicleType() === 'maastur'
+        return vehicle === 'maastur'
             ? Number(service.suv_price)
             : Number(service.car_price);
     };
@@ -230,12 +232,13 @@ if (bookingForm) {
        SUPABASE DESCRIPTIONS
     ========================= */
 
-    const loadDescriptions = async () => {
+    const loadDescriptions = async signal => {
 
         const response = await fetch(
             DESCRIPTIONS_API,
             {
                 method: 'GET',
+                signal,
 
                 headers: {
                     'Accept': 'application/json'
@@ -285,12 +288,13 @@ if (bookingForm) {
        BOOKING API
     ========================= */
 
-    const api = async payload => {
+    const api = async (payload, signal) => {
 
         const response = await fetch(
             BOOKING_API,
             {
                 method: 'POST',
+                signal,
 
                 headers: {
                     'Content-Type': 'application/json'
@@ -334,165 +338,220 @@ if (bookingForm) {
     };
 
 
-    /* =========================
-       PRICES
-    ========================= */
+    /* Shared catalogue. Prices, time and availability come from the same
+       services response in the price list, comparison and booking form. */
+    const catalogue = document.querySelector('#price-catalogue');
+    const enquiries = document.querySelector('#booking-enquiries');
+    const selection = document.querySelector('#booking-selection');
+    const addonsHeading = document.querySelector('.booking-addons-head');
+    const packageInfo = new Map([
+        ['seebi-special', {
+            duration: '3 päeva', finish: 'Üks etapp',
+            coating: 'GYEON Q² Syncro EVO', protection: 'Kuni 50 kuud või 50 000 km'
+        }],
+        ['seebi-light', {
+            duration: '1 päev', finish: 'Ei sisaldu',
+            coating: 'GYEON Q² CanCoat EVO', protection: 'Kuni 12 kuud või 12 000 km'
+        }]
+    ]);
+    const serviceDuration = service =>
+        packageInfo.get(service.slug)?.duration || durationLabel(service.duration_minutes);
+    const priceText = (service, vehicle = currentVehicleType()) =>
+        money(servicePrice(service, vehicle));
 
-    const priceText = service => {
+    // Insert names and descriptions as text, including future catalogue entries.
+    function element(tag, className, value) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (value != null) node.textContent = value;
+        return node;
+    }
 
-        if (
-            service.fixed_price !== null &&
-            service.fixed_price !== undefined
-        ) {
+    function bookingLink(service, label, className) {
+        const link = element('a', className, label);
+        link.href = service.online_bookable ? '#booking' : '#contact';
+        link.setAttribute('aria-label', label + ' – ' + service.name);
+        if (service.online_bookable) link.dataset.bookService = service.slug;
+        return link;
+    }
 
-            return money(
-                service.fixed_price
-            );
+    function priceCard(service) {
+        const isPackage = packageInfo.has(service.slug);
+        const card = element('article', 'price-card');
+        card.classList.toggle('package-card', isPackage);
+        card.classList.toggle('featured', service.slug === 'keemiline-puhastus');
+        card.append(
+            element('small', '', service.online_bookable ? serviceDuration(service) : 'Kokkuleppel'),
+            element('h3', '', service.name),
+            element('p', 'price-description', service.description)
+        );
+
+        function row(title, price) {
+            const line = element('div', 'price-row');
+            line.append(element('span', '', title), element('strong', '', price));
+            card.append(line);
+        }
+        if (!service.online_bookable) {
+            row('Hind ja kestus', 'Küsi pakkumist');
+        } else if (service.fixed_price != null) {
+            row('Kõik sõidukid', priceText(service));
+        } else {
+            row('Sõiduauto', priceText(service, 'soiduauto'));
+            row('Maastur', priceText(service, 'maastur'));
+        }
+        const label = isPackage ? 'Broneeri pakett' : 'Broneeri aeg';
+        card.append(bookingLink(service, service.online_bookable ? label : 'Võta ühendust', 'btn price-btn'));
+        return card;
+    }
+
+    function packageComparison(packages) {
+        const details = element('details', 'package-comparison');
+        details.append(element('summary', '', 'Võrdle pakette'));
+        const table = element('table');
+        table.setAttribute('aria-label', 'Seebi pakettide võrdlus');
+        const head = table.createTHead().insertRow();
+        for (const title of ['Pakett', ...packages.map(s => s.name.replace(/^Seebi | pakett$/g, ''))]) {
+            const cell = element('th', '', title);
+            cell.scope = 'col';
+            head.append(cell);
+        }
+        const body = table.createTBody();
+        const rows = [
+            ['Sise- ja välipuhastus', () => 'Sisaldub'],
+            ['Poleerimine', service => packageInfo.get(service.slug).finish],
+            ['Kerekaitse', service => packageInfo.get(service.slug).coating],
+            ['Kerekaitse kestus', service => packageInfo.get(service.slug).protection],
+            ['Klaaside kaitse', () => 'Sisaldub'],
+            ['Töö kestus', serviceDuration],
+            ['Sõiduauto', service => priceText(service, 'soiduauto')],
+            ['Maastur', service => priceText(service, 'maastur')]
+        ];
+        for (const [label, value] of rows) {
+            const row = body.insertRow();
+            const heading = element('th', '', label);
+            heading.scope = 'row';
+            row.append(heading);
+            for (const service of packages) row.insertCell().textContent = value(service);
+        }
+        details.append(table);
+        return details;
+    }
+
+    function addonGroup(title, entries) {
+        const group = element('div', 'price-card wide addon-list');
+        group.append(element('h3', '', title));
+        for (const service of entries) {
+            const item = element('div', 'addon-row');
+            const copy = element('div', 'addon-copy');
+            copy.append(element('h4', '', service.name));
+            if (service.description) copy.append(element('p', '', service.description));
+            const cost = element('strong', 'addon-cost');
+            if (service.fixed_price != null) {
+                cost.textContent = priceText(service);
+            } else {
+                cost.textContent = 'Sõiduauto ' + priceText(service, 'soiduauto') +
+                    ' · Maastur ' + priceText(service, 'maastur');
+            }
+            item.append(copy, element('span', 'addon-time', serviceDuration(service)), cost,
+                bookingLink(service, 'Vali', 'btn dark addon-select'));
+            group.append(item);
+        }
+        return group;
+    }
+
+    function renderCatalogue(primary, addons, offline) {
+        const packages = primary.filter(s => packageInfo.has(s.slug));
+        const singles = primary.filter(s => !packageInfo.has(s.slug)).concat(offline);
+        const fragment = document.createDocumentFragment();
+        const jump = element('nav', 'catalogue-jump');
+        jump.setAttribute('aria-label', 'Hinnakirja jaotised');
+        fragment.append(jump);
+        function section(id, title) {
+            const link = element('a', '', title);
+            link.href = '#' + id;
+            jump.append(link);
+            const grid = element('div', 'price-grid');
+            grid.id = id;
+            grid.setAttribute('role', 'group');
+            grid.setAttribute('aria-label', title);
+            fragment.append(grid);
+            return grid;
         }
 
+        if (packages.length) {
+            const group = section('packages', 'Paketid');
+            group.append(...packages.map(priceCard));
+            if (packages.length > 1) group.append(packageComparison(packages));
+        }
+        if (singles.length) section('services', 'Üksikteenused').append(...singles.map(priceCard));
+        if (addons.length) {
+            const group = section('addons', 'Lisateenused');
+            const care = addons.filter(s => /^(esiklaasi-keraamika|nahahooldus|velgede-keraamika|plastikdetailide-kaitse)/.test(s.slug));
+            const others = addons.filter(s => !care.includes(s));
+            if (care.length) group.append(addonGroup('Kaitsetöötlused ja hooldus', care));
+            if (others.length) group.append(addonGroup('Muud lisateenused', others));
+        }
+        catalogue.replaceChildren(fragment);
+    }
 
-        const price =
-            currentVehicleType() === 'maastur'
-                ? service.suv_price
-                : service.car_price;
+    function serviceCard(service) {
+        const card = element('label', 'booking-service');
+        const input = element('input');
+        input.type = 'checkbox';
+        input.value = service.slug;
+        input.addEventListener('change', handleSelectionChange);
+        const body = element('span', 'booking-service-body');
+        const top = element('span', 'booking-service-top');
+        const check = element('span', 'booking-check', '✓');
+        check.setAttribute('aria-hidden', 'true');
+        top.append(element('span', 'booking-service-name', service.name), check);
+        body.append(top);
+        if (service.description) body.append(element('span', 'booking-service-description', service.description));
+        const meta = element('span', 'booking-service-meta');
+        const price = element('strong', 'booking-service-price', priceText(service));
+        price.dataset.priceSlug = service.slug;
+        meta.append(element('span', '', serviceDuration(service)), price);
+        body.append(meta);
+        card.append(input, body);
+        return card;
+    }
 
+    function enquiryCard(service) {
+        const item = element('div', 'ceramic-contact-card');
+        const copy = element('div');
+        copy.append(element('strong', '', service.name), element('span', '', service.description));
+        item.append(copy, bookingLink(service, 'Küsi pakkumist', 'btn dark'));
+        return item;
+    }
 
-        return money(price);
-    };
+    function renderServices() {
+        const primary = services.filter(s => s.online_bookable && !s.is_addon);
+        const addons = services.filter(s => s.online_bookable && s.is_addon);
+        const offline = services.filter(s => !s.online_bookable);
+        mainServicesEl.replaceChildren(...primary.map(serviceCard));
+        addonServicesEl.replaceChildren(...addons.map(serviceCard));
+        addonsHeading.hidden = !addons.length;
+        enquiries.replaceChildren(...offline.map(enquiryCard));
+        renderCatalogue(primary, addons, offline);
+    }
 
-
-    /* =========================
-       SERVICE CARDS
-    ========================= */
-
-    const serviceCard = service => `
-
-        <label class="booking-service">
-
-            <input
-                type="checkbox"
-                value="${service.slug}"
-            >
-
-            <span class="booking-service-body">
-
-                <span class="booking-service-top">
-
-                    <span class="booking-service-name">
-                        ${service.name}
-                    </span>
-
-                    <span class="booking-check">
-                        ✓
-                    </span>
-
-                </span>
-
-
-                ${
-                    service.description
-                        ? `
-                            <span class="booking-service-description">
-                                ${service.description}
-                            </span>
-                        `
-                        : ''
-                }
-
-
-                <span class="booking-service-meta">
-
-                    <span>
-                        ${packageDurations.get(service.slug) || durationLabel(
-                            service.duration_minutes
-                        )}
-                    </span>
-
-                    <strong
-                        class="booking-service-price"
-                        data-price-slug="${service.slug}"
-                    >
-                        ${priceText(service)}
-                    </strong>
-
-                </span>
-
-            </span>
-
-        </label>
-    `;
-
-
-    const renderServices = () => {
-
-        const bookable =
-            services.filter(
-                service =>
-                    service.online_bookable
-            );
-
-
-        const primary =
-            bookable.filter(
-                service =>
-                    !service.is_addon
-            );
-
-
-        const addons =
-            bookable.filter(
-                service =>
-                    service.is_addon
-            );
-
-
-        mainServicesEl.innerHTML =
-            primary
-                .map(serviceCard)
-                .join('');
-
-
-        addonServicesEl.innerHTML =
-            addons
-                .map(serviceCard)
-                .join('');
-
-
-        bookingForm
-            .querySelectorAll(
-                '.booking-service input'
-            )
-            .forEach(input => {
-
-                input.addEventListener(
-                    'change',
-                    handleSelectionChange
-                );
-            });
-    };
-
-
-    /* =========================
-       UPDATE PRICES
-    ========================= */
-
-    const updateDisplayedPrices = () => {
-
-        services.forEach(service => {
-
-            const price =
-                bookingForm.querySelector(
-                    `[data-price-slug="${service.slug}"]`
-                );
-
-
-            if (price) {
-
-                price.textContent =
-                    priceText(service);
-            }
+    function updateDisplayedPrices() {
+        bookingForm.querySelectorAll('[data-price-slug]').forEach(node => {
+            const service = services.find(s => s.slug === node.dataset.priceSlug);
+            if (service) node.textContent = priceText(service);
         });
-    };
+    }
+
+    catalogue.addEventListener('click', event => {
+        const link = event.target.closest('[data-book-service]');
+        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const input = [...bookingForm.querySelectorAll('.booking-service input')]
+            .find(item => item.value === link.dataset.bookService);
+        if (input && !input.checked) {
+            input.checked = true;
+            input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+    });
 
 
     /* =========================
@@ -516,6 +575,9 @@ if (bookingForm) {
     };
     transportChoice?.addEventListener('change', () => syncTransport());
     transportSame?.addEventListener('change', () => syncTransport());
+
+    const onlyPetHair = (slugs = selectedSlugs()) =>
+        slugs.length === 1 && slugs[0] === 'lemmikloomakarvad';
 
     const updateSummary = () => {
 
@@ -543,15 +605,19 @@ if (bookingForm) {
             );
 
 
-        const selectedDuration = packageDurations.get(selected[0]?.slug) || durationLabel(totalDuration);
+        const selectedDuration = selected.length === 1 ? serviceDuration(selected[0]) : durationLabel(totalDuration);
 
         if (discountQuote && !validDiscount()) {
             discountQuote = null;
             discountStatus.textContent = enteredDiscount() ? 'Valik muutus. Rakenda sooduskood uuesti.' : '';
         }
         const finalPrice = validDiscount() ? discountQuote.totalPrice : totalPrice;
+        selection.hidden = selected.length === 0;
+        selection.textContent = onlyPetHair()
+            ? 'Lemmikloomakarvade eemaldamiseks vali lisaks veel üks üksikteenus.'
+            : selected.length ? selected.map(s => s.name).join(' + ') + ' · ' + selectedDuration + ' · ' + money(finalPrice) : '';
         syncTransport(totalPrice);
-        discountButton.disabled = discountPending || bookingPending || !selected.length || !enteredDiscount();
+        discountButton.disabled = discountPending || bookingPending || !selected.length || onlyPetHair() || !enteredDiscount();
 
         countEl.textContent =
             String(selected.length);
@@ -608,6 +674,7 @@ if (bookingForm) {
             selected.length &&
             dateEl.value &&
             selectedTime &&
+            !onlyPetHair() &&
             discountReady() &&
             !bookingPending
         );
@@ -629,7 +696,7 @@ if (bookingForm) {
     discountButton.addEventListener('click', async () => {
         const code = enteredDiscount();
         const key = discountKey();
-        if (!code || !selectedSlugs().length || discountPending || bookingPending) return;
+        if (!code || !selectedSlugs().length || onlyPetHair() || discountPending || bookingPending) return;
         discountQuote = null;
         discountPending = true;
         discountStatus.textContent = 'Kontrollin sooduskoodi…';
@@ -658,7 +725,7 @@ if (bookingForm) {
 
         timesEl.innerHTML = `
             <p class="booking-hint">
-                Vali kuupäev, et näha vabu aegu.
+                ${onlyPetHair() ? 'Vali lisaks lemmikloomakarvade eemaldusele veel üks teenus.' : 'Vali teenus ja kuupäev, et näha vabu aegu.'}
             </p>
         `;
 
@@ -671,75 +738,19 @@ if (bookingForm) {
        SERVICE SELECTION
     ========================= */
 
-    const handleSelectionChange =
-        async event => {
-
-
-        const changed = event?.target;
-        if (changed?.checked && changed.matches('.booking-service input')) {
+    function handleSelectionChange(event) {
+        const changed = event.target;
+        if (changed.checked) {
             for (const input of bookingForm.querySelectorAll('.booking-service input:checked')) {
-                if (input !== changed && (packageDurations.has(changed.value) || packageDurations.has(input.value))) {
+                if (input !== changed && (packageInfo.has(changed.value) || packageInfo.has(input.value))) {
                     input.checked = false;
                 }
             }
         }
-
-        if (
-            event?.target?.value ===
-                'lemmikloomakarvad' &&
-            event.target.checked
-        ) {
-
-            const otherSelected =
-                selectedSlugs().some(
-                    slug =>
-                        slug !==
-                        'lemmikloomakarvad'
-                );
-
-
-            if (!otherSelected) {
-
-                event.target.checked = false;
-
-
-                setStatus(
-
-                    'Lemmikloomakarvade eemaldus on ainult ' +
-                    'lisateenus. Vali kõigepealt mõni muu teenus.',
-
-                    'error'
-                );
-
-            }
-
-            else {
-
-                setStatus();
-            }
-
-        }
-
-        else {
-
-            setStatus();
-        }
-
-
+        setStatus();
         resetTime();
-
-        updateSummary();
-
-
-        if (
-            dateEl.value &&
-            selectedSlugs().length
-        ) {
-
-            await loadAvailability();
-        }
-    };
-
+        if (dateEl.value && selectedSlugs().length) loadAvailability();
+    }
 
     /* =========================
        AVAILABILITY
@@ -754,7 +765,7 @@ if (bookingForm) {
 
 
         if (
-            !slugs.length ||
+            !slugs.length || onlyPetHair(slugs) ||
             !dateEl.value
         ) {
 
@@ -919,11 +930,7 @@ if (bookingForm) {
             }
 
 
-            timesEl.innerHTML = `
-                <p class="booking-hint">
-                    ${error.message}
-                </p>
-            `;
+            timesEl.replaceChildren(element('p', 'booking-hint', error.message));
 
 
             updateSummary();
@@ -1117,6 +1124,10 @@ if (bookingForm) {
                 return;
             }
 
+            if (onlyPetHair()) {
+                setStatus('Vali lisaks lemmikloomakarvade eemaldusele veel üks teenus.', 'error');
+                return;
+            }
             if (!selectedSlugs().length) {
 
                 setStatus(
@@ -1440,89 +1451,51 @@ if (bookingForm) {
        INITIAL LOAD
     ========================= */
 
-    const initBooking =
-        async () => {
-
-
+    /* A missing description must not block prices, time selection or booking. */
+    async function initBooking() {
         configureDateLimits();
-
-
+        catalogue.setAttribute('aria-busy', 'true');
+        setStatus();
+        for (const area of [catalogue, mainServicesEl]) {
+            area.replaceChildren(element('p', 'booking-loading', 'Laadime teenuseid ja hindu…'));
+        }
         try {
-
-
-            const [
-                result,
-                descriptions
-            ] =
-                await Promise.all([
-
-                    api({
-                        action:
-                            'services'
-                    }),
-
-                    loadDescriptions()
-                ]);
-
-
-            services =
-                (result.services || [])
-                    .map(service => ({
-
-                        ...service,
-
-                        description:
-                            descriptions.get(
-                                service.slug
-                            ) || ''
-
-                    }));
-
-
+            const [result, descriptions] = await Promise.all([
+                api({ action: 'services' }, window.AbortSignal?.timeout?.(15000)),
+                loadDescriptions(window.AbortSignal?.timeout?.(6000)).catch(() => new Map())
+            ]);
+            if (!Array.isArray(result.services) || !result.services.length) throw new Error();
+            services = result.services.map(s => ({
+                ...s,
+                description: descriptions.get(s.slug) || s.description || ''
+            }));
             renderServices();
-
-            updateDisplayedPrices();
-
             updateSummary();
-
+            // The catalogue changes the height above direct links opened on first load.
+            const target = document.getElementById(location.hash.slice(1));
+            if (target && initialAnchor === location.hash && !userMoved) {
+                target.scrollIntoView({ behavior: 'instant' });
+            }
+        } catch {
+            for (const area of [catalogue, mainServicesEl]) {
+                const message = element('div', 'booking-loading');
+                const phone = element('a', '', '+372 558 4424');
+                phone.href = 'tel:+3725584424';
+                const retry = element('button', 'btn dark retry-prices', 'Proovi uuesti');
+                retry.type = 'button';
+                retry.addEventListener('click', initBooking);
+                message.append('Teenuste laadimine ebaõnnestus. Broneerimiseks helista ', phone, '.', retry);
+                area.replaceChildren(message);
+            }
+        } finally {
+            catalogue.setAttribute('aria-busy', 'false');
         }
+    }
 
-        catch (error) {
-
-
-            mainServicesEl.innerHTML = `
-                <div class="booking-loading">
-                    ${error.message}
-                </div>
-            `;
-
-
-            addonServicesEl.innerHTML =
-                '';
-
-
-            setStatus(
-                'Broneerimissüsteemi teenuseid ei õnnestunud laadida. Proovi lehte värskendada.',
-                'error'
-            );
-        }
-    };
-
-
-    const selectPackage = slug => {
-        const input = bookingForm.querySelector(`.booking-service input[value="${slug}"]`);
-        if (input) {
-            input.checked = true;
-            input.dispatchEvent(new Event('change'));
-        }
-    };
-    document.querySelectorAll('[data-book-package]').forEach(link => {
-        link.addEventListener('click', () => {
-            requestedPackage = link.dataset.bookPackage;
-            selectPackage(requestedPackage);
-        });
-    });
-    initBooking().then(() => {
-        if (requestedPackage) selectPackage(requestedPackage);
-    });
+    const initialAnchor = location.hash;
+    let userMoved = false;
+    for (const event of ['pointerdown', 'wheel', 'keydown', 'touchstart']) {
+        window.addEventListener(event, () => { userMoved = true; }, { once: true, passive: true });
+    }
+    initBooking();
 }
